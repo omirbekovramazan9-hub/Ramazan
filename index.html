@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Ludo</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  body{margin:0;background:var(--tg-theme-bg-color,#1b1f2a);color:var(--tg-theme-text-color,#fff);
+    font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;display:flex;flex-direction:column;
+    align-items:center;min-height:100vh;padding:10px;user-select:none}
+  #status{font-size:17px;font-weight:600;margin:6px 0 10px;min-height:24px;text-align:center}
+  canvas{border-radius:12px;box-shadow:0 6px 24px rgba(0,0,0,.35);touch-action:manipulation}
+  #dice{margin-top:14px;font-size:20px;font-weight:700;padding:12px 28px;border:0;border-radius:14px;
+    background:#3b82f6;color:#fff;min-width:200px}
+  #dice:disabled{background:#64748b;opacity:.7}
+  #diceFace{font-size:54px;line-height:1;margin-top:6px;min-height:58px}
+  .overlay{position:fixed;inset:0;background:rgba(10,12,20,.85);display:flex;flex-direction:column;
+    align-items:center;justify-content:center;gap:14px;z-index:10;text-align:center;padding:20px}
+  .overlay h1{margin:0 0 6px;font-size:34px}
+  .overlay button{font-size:18px;font-weight:700;padding:14px 30px;border:0;border-radius:14px;
+    background:#3b82f6;color:#fff;min-width:230px}
+  .hidden{display:none}
+</style>
+</head>
+<body>
+<div id="status"></div>
+<canvas id="board"></canvas>
+<div id="diceFace"></div>
+<button id="dice">🎲 Tashlash</button>
+
+<div id="menu" class="overlay">
+  <h1>🎲 Ludo</h1>
+  <div>Siz — Qizil. Qolganlari botlar.</div>
+  <button onclick="newGame(2)">2 o'yinchi</button>
+  <button onclick="newGame(4)">4 o'yinchi</button>
+</div>
+<div id="over" class="overlay hidden">
+  <h1 id="overText"></h1>
+  <button onclick="showMenu()">Qayta o'ynash</button>
+</div>
+
+<script>
+const tg = window.Telegram && window.Telegram.WebApp;
+if (tg) { tg.ready(); tg.expand(); }
+const haptic = (t) => { try { tg.HapticFeedback.impactOccurred(t || 'light'); } catch (e) {} };
+
+// ---------- Doska ma'lumotlari ----------
+const PATH = [
+  [6,1],[6,2],[6,3],[6,4],[6,5],[5,6],[4,6],[3,6],[2,6],[1,6],[0,6],[0,7],[0,8],
+  [1,8],[2,8],[3,8],[4,8],[5,8],[6,9],[6,10],[6,11],[6,12],[6,13],[6,14],[7,14],[8,14],
+  [8,13],[8,12],[8,11],[8,10],[8,9],[9,8],[10,8],[11,8],[12,8],[13,8],[14,8],[14,7],[14,6],
+  [13,6],[12,6],[11,6],[10,6],[9,6],[8,5],[8,4],[8,3],[8,2],[8,1],[8,0],[7,0],[6,0]
+]; // 52 ta katak, soat strelkasi bo'yicha
+const START = [0, 13, 26, 39];
+const SAFE = new Set([0,8,13,21,26,34,39,47]);
+const HOME = [
+  [[7,1],[7,2],[7,3],[7,4],[7,5]],
+  [[1,7],[2,7],[3,7],[4,7],[5,7]],
+  [[7,13],[7,12],[7,11],[7,10],[7,9]],
+  [[13,7],[12,7],[11,7],[10,7],[9,7]]
+];
+const YARD = [
+  [[1.5,1.5],[1.5,3.5],[3.5,1.5],[3.5,3.5]],
+  [[1.5,10.5],[1.5,12.5],[3.5,10.5],[3.5,12.5]],
+  [[10.5,10.5],[10.5,12.5],[12.5,10.5],[12.5,12.5]],
+  [[10.5,1.5],[10.5,3.5],[12.5,1.5],[12.5,3.5]]
+];
+const FIN = [[-0.8,0],[0,-0.8],[0.8,0],[0,0.8]];
+const COLOR = ['#e53935','#43a047','#fdd835','#1e88e5'];
+const LIGHT = ['#ef9a9a','#a5d6a7','#fff59d','#90caf9'];
+const NAME = ['Qizil','Yashil','Sariq',"Ko'k"];
+const FACES = ['⚀','⚁','⚂','⚃','⚄','⚅'];
+
+// ---------- Canvas ----------
+const cv = document.getElementById('board');
+const ctx = cv.getContext('2d');
+let S = 24;
+function resize() {
+  const size = Math.min(window.innerWidth - 20, 480, window.innerHeight - 230);
+  const px = Math.max(240, Math.floor(size / 15) * 15);
+  S = px / 15;
+  const dpr = window.devicePixelRatio || 1;
+  cv.style.width = px + 'px'; cv.style.height = px + 'px';
+  cv.width = px * dpr; cv.height = px * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  draw();
+}
+window.addEventListener('resize', resize);
+
+function cell(r, c, fill) {
+  ctx.fillStyle = fill; ctx.fillRect(c * S, r * S, S, S);
+  ctx.strokeStyle = '#9aa0a6'; ctx.lineWidth = 1; ctx.strokeRect(c * S, r * S, S, S);
+}
+
+function drawBoard() {
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, 15 * S, 15 * S);
+  const corners = [[0,0],[0,9],[9,9],[9,0]];
+  corners.forEach(([r, c], p) => {
+    ctx.fillStyle = COLOR[p]; ctx.fillRect(c * S, r * S, 6 * S, 6 * S);
+    ctx.fillStyle = '#fff'; ctx.beginPath();
+    ctx.roundRect((c + 1) * S, (r + 1) * S, 4 * S, 4 * S, S * 0.6); ctx.fill();
+  });
+  PATH.forEach(([r, c], i) => {
+    let f = '#fff';
+    START.forEach((s, p) => { if (s === i) f = COLOR[p]; });
+    cell(r, c, f);
+    if (SAFE.has(i) && !START.includes(i)) {
+      ctx.fillStyle = '#777'; ctx.font = (S * 0.7) + 'px sans-serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText('★', (c + 0.5) * S, (r + 0.55) * S);
+    }
+  });
+  HOME.forEach((h, p) => h.forEach(([r, c]) => cell(r, c, COLOR[p])));
+  const tri = (a, b, color) => {
+    ctx.fillStyle = color; ctx.beginPath();
+    ctx.moveTo(a[0] * S, a[1] * S); ctx.lineTo(b[0] * S, b[1] * S);
+    ctx.lineTo(7.5 * S, 7.5 * S); ctx.closePath(); ctx.fill();
+  };
+  tri([6,6],[6,9],COLOR[0]); tri([6,6],[9,6],COLOR[1]);
+  tri([9,6],[9,9],COLOR[2]); tri([6,9],[9,9],COLOR[3]);
+}
+
+// ---------- O'yin holati ----------
+let G = null;
+let hit = [];
+const cur = () => G.act[G.t];
+const isHuman = () => cur() === 0;
+
+function absCell(p, pos) { return (START[p] + pos) % 52; }
+
+function tokenXY(p, i) {
+  const pos = G.pos[p][i];
+  if (pos === -1) { const [r, c] = YARD[p][i]; return [(c + 0.5) * S, (r + 0.5) * S]; }
+  if (pos <= 50) { const [r, c] = PATH[absCell(p, pos)]; return [(c + 0.5) * S, (r + 0.5) * S]; }
+  if (pos <= 55) { const [r, c] = HOME[p][pos - 51]; return [(c + 0.5) * S, (r + 0.5) * S]; }
+  return [(7.5 + FIN[p][0]) * S, (7.5 + FIN[p][1]) * S];
+}
+
+function draw() {
+  drawBoard();
+  hit = [];
+  if (!G) return;
+  const groups = {};
+  G.act.forEach(p => G.pos[p].forEach((pos, i) => {
+    const [x, y] = tokenXY(p, i);
+    const k = Math.round(x) + ',' + Math.round(y);
+    (groups[k] = groups[k] || []).push({ p, i, x, y });
+  }));
+  Object.values(groups).forEach(list => {
+    const n = list.length;
+    list.forEach((t, idx) => {
+      const x = t.x + (idx - (n - 1) / 2) * S * 0.28;
+      const rad = S * (n > 1 ? 0.3 : 0.38);
+      const can = G.phase === 'pick' && isHuman() && t.p === 0 && G.mov.includes(t.i);
+      ctx.beginPath(); ctx.arc(x, t.y, rad, 0, 7);
+      ctx.fillStyle = COLOR[t.p]; ctx.fill();
+      ctx.lineWidth = can ? 3 : 2; ctx.strokeStyle = can ? '#000' : '#fff'; ctx.stroke();
+      ctx.beginPath(); ctx.arc(x, t.y, rad * 0.35, 0, 7);
+      ctx.fillStyle = 'rgba(255,255,255,.55)'; ctx.fill();
+      hit.push({ p: t.p, i: t.i, x, y: t.y, r: Math.max(rad, S * 0.4) });
+    });
+  });
+}
+
+function setStatus(t) { document.getElementById('status').textContent = t; }
+
+function updateUI() {
+  const btn = document.getElementById('dice');
+  const mine = isHuman();
+  btn.disabled = !(mine && G.phase === 'roll');
+  document.getElementById('diceFace').textContent = G.dice ? FACES[G.dice - 1] : '';
+  if (G.phase === 'pick') setStatus("Donani tanlang 👆");
+  else if (mine) setStatus('Sizning navbatingiz — ' + NAME[0]);
+  else setStatus('Navbat: ' + NAME[cur()] + ' (bot)');
+}
+
+function movable(p, d) {
+  const r = [];
+  G.pos[p].forEach((pos, i) => {
+    if (pos === -1) { if (d === 6) r.push(i); }
+    else if (pos < 56 && pos + d <= 56) r.push(i);
+  });
+  return r;
+}
+
+function roll() {
+  if (!G || G.phase !== 'roll') return;
+  G.phase = 'anim';
+  const d = 1 + Math.floor(Math.random() * 6);
+  G.dice = d; haptic('medium');
+  const p = cur();
+  G.mov = movable(p, d);
+  updateUI();
+  if (!G.mov.length) {
+    setStatus(NAME[p] + ': yurish yo'q');
+    return setTimeout(nextTurn, 900);
+  }
+  if (isHuman()) {
+    if (G.mov.length === 1) return setTimeout(() => move(G.mov[0]), 450);
+    G.phase = 'pick'; updateUI(); draw();
+  } else {
+    setTimeout(() => move(botPick(p, d)), 750);
+  }
+}
+
+function botPick(p, d) {
+  let best = G.mov[0], bs = -1e9;
+  G.mov.forEach(i => {
+    const pos = G.pos[p][i], np = pos === -1 ? 0 : pos + d;
+    let s = Math.random() * 3 + np / 10;
+    if (np === 56) s += 100;
+    if (pos === -1) s += 50;
+    if (np <= 50) {
+      const a = absCell(p, np);
+      if (SAFE.has(a)) s += 20;
+      else G.act.forEach(q => { if (q !== p) G.pos[q].forEach(qp => {
+        if (qp >= 0 && qp <= 50 && absCell(q, qp) === a) s += 80; }); });
+    }
+    if (s > bs) { bs = s; best = i; }
+  });
+  return best;
+}
+
+function move(i) {
+  const p = cur(), d = G.dice;
+  G.phase = 'anim'; G.mov = [];
+  if (G.pos[p][i] === -1) { G.pos[p][i] = 0; draw(); return after(p, i); }
+  let n = d;
+  const tick = () => {
+    G.pos[p][i]++; draw(); haptic('light');
+    if (--n > 0) setTimeout(tick, 140); else after(p, i);
+  };
+  tick();
+}
+
+function after(p, i) {
+  const pos = G.pos[p][i];
+  let extra = G.dice === 6;
+  if (pos <= 50) {
+    const a = absCell(p, pos);
+    if (!SAFE.has(a)) {
+      G.act.forEach(q => { if (q !== p) G.pos[q].forEach((qp, j) => {
+        if (qp >= 0 && qp <= 50 && absCell(q, qp) === a) { G.pos[q][j] = -1; extra = true; haptic('heavy'); }
+      }); });
+    }
+  }
+  if (pos === 56) extra = true;
+  draw();
+  if (G.pos[p].every(x => x === 56)) return gameOver(p);
+  if (!extra) G.t = (G.t + 1) % G.act.length;
+  G.phase = 'roll'; G.dice = extra ? G.dice : 0;
+  updateUI();
+  if (!isHuman()) setTimeout(roll, 800);
+}
+
+function nextTurn() {
+  G.t = (G.t + 1) % G.act.length;
+  G.phase = 'roll'; G.dice = 0; updateUI();
+  if (!isHuman()) setTimeout(roll, 700);
+}
+
+function gameOver(p) {
+  G.phase = 'over';
+  document.getElementById('overText').textContent = p === 0 ? '🏆 Siz yutdingiz!' : '😔 ' + NAME[p] + ' yutdi';
+  document.getElementById('over').classList.remove('hidden');
+  try { tg.HapticFeedback.notificationOccurred(p === 0 ? 'success' : 'error'); } catch (e) {}
+}
+
+function newGame(n) {
+  G = {
+    act: n === 2 ? [0, 2] : [0, 1, 2, 3],
+    pos: [0, 1, 2, 3].map(() => [-1, -1, -1, -1]),
+    t: 0, dice: 0, phase: 'roll', mov: []
+  };
+  document.getElementById('menu').classList.add('hidden');
+  document.getElementById('over').classList.add('hidden');
+  updateUI(); draw();
+}
+function showMenu() {
+  document.getElementById('over').classList.add('hidden');
+  document.getElementById('menu').classList.remove('hidden');
+}
+
+document.getElementById('dice').addEventListener('click', roll);
+cv.addEventListener('pointerdown', e => {
+  if (!G || G.phase !== 'pick' || !isHuman()) return;
+  const b = cv.getBoundingClientRect();
+  const x = e.clientX - b.left, y = e.clientY - b.top;
+  const t = hit.find(h => h.p === 0 && G.mov.includes(h.i) && Math.hypot(h.x - x, h.y - y) <= h.r);
+  if (t) move(t.i);
+});
+
+resize();
+</script>
+</body>
+</html>
