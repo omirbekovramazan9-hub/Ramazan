@@ -1,0 +1,206 @@
+<!DOCTYPE html><html lang="kaa"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Ludo Royal</title><script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+:root{--g:linear-gradient(135deg,#7c3aed,#06b6d4)}
+body{margin:0;min-height:100vh;color:#fff;font-family:system-ui,Segoe UI,Roboto,sans-serif;user-select:none;display:flex;flex-direction:column;align-items:center;padding:8px;
+background:radial-gradient(circle at 20% 0,#312e81,transparent 50%),radial-gradient(circle at 90% 100%,#0e7490,transparent 45%),#0b1020}
+#top{display:flex;gap:8px;align-items:center;justify-content:space-between;width:100%;max-width:480px}
+.chip{background:rgba(255,255,255,.1);backdrop-filter:blur(8px);border:1px solid rgba(255,255,255,.18);border-radius:20px;padding:6px 14px;font-weight:700;font-size:15px}
+#status{font-weight:700;margin:8px 0;text-align:center;min-height:22px}
+canvas{border-radius:18px;box-shadow:0 0 0 3px rgba(255,255,255,.15),0 10px 40px rgba(124,58,237,.5);touch-action:manipulation}
+#face{font-size:50px;min-height:54px;line-height:1}
+.btn{border:0;color:#fff;font-weight:800;font-size:17px;padding:13px 22px;border-radius:16px;background:var(--g);box-shadow:0 6px 18px rgba(6,182,212,.35);width:100%;margin:5px 0;text-align:left;display:flex;justify-content:space-between;align-items:center}
+.btn small{font-weight:500;opacity:.8;font-size:12px}
+.btn.alt{background:rgba(255,255,255,.1);box-shadow:none;border:1px solid rgba(255,255,255,.2)}
+.btn:disabled{opacity:.5}
+#dice{width:210px;justify-content:center;margin-top:8px}
+.ov{position:fixed;inset:0;background:rgba(8,10,24,.9);backdrop-filter:blur(6px);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:20px;z-index:10;overflow:auto}
+.card{width:100%;max-width:380px}
+h1{margin:0 0 4px;font-size:34px;text-align:center;background:var(--g);-webkit-background-clip:text;color:transparent}
+.sub{text-align:center;opacity:.7;margin-bottom:12px;font-size:13px}
+.hid{display:none}
+.row{display:flex;gap:8px}.row .btn{justify-content:center;text-align:center}
+.on{outline:3px solid #fbbf24}
+</style></head><body>
+<div id="top"><div class="chip" id="dm">💎 0</div><div class="chip" id="mode"></div><div class="chip" onclick="scr('menu')">☰</div></div>
+<div id="status"></div><canvas id="board"></canvas><div id="face"></div>
+<button class="btn" id="dice" onclick="roll()">🎲 Таслаў</button>
+<div id="ov" class="ov"><div class="card" id="card"></div></div>
+<script>
+const tg=window.Telegram&&Telegram.WebApp;if(tg){tg.ready();tg.expand();}
+const BOT='YOUR_BOT_USERNAME';
+const hap=t=>{try{tg.HapticFeedback.impactOccurred(t||'light')}catch(e){}};
+let D=+localStorage.dm||3,LV=2,MODE='solo',T=null,W=+localStorage.w||0;
+const q=new URLSearchParams(location.search);if(q.get('d')!==null)D=+q.get('d');
+const save=()=>{localStorage.dm=D;localStorage.w=W;document.getElementById('dm').textContent='💎 '+D};
+// sound
+let AC;const snd=(f,d=.08)=>{try{AC=AC||new AudioContext();const o=AC.createOscillator(),g=AC.createGain();o.frequency.value=f;o.type='triangle';g.gain.value=.08;o.connect(g);g.connect(AC.destination);o.start();g.gain.exponentialRampToValueAtTime(.001,AC.currentTime+d);o.stop(AC.currentTime+d)}catch(e){}};
+// ---------- Doska ma'lumotlari ----------
+const PATH = [
+  [6,1],[6,2],[6,3],[6,4],[6,5],[5,6],[4,6],[3,6],[2,6],[1,6],[0,6],[0,7],[0,8],
+  [1,8],[2,8],[3,8],[4,8],[5,8],[6,9],[6,10],[6,11],[6,12],[6,13],[6,14],[7,14],[8,14],
+  [8,13],[8,12],[8,11],[8,10],[8,9],[9,8],[10,8],[11,8],[12,8],[13,8],[14,8],[14,7],[14,6],
+  [13,6],[12,6],[11,6],[10,6],[9,6],[8,5],[8,4],[8,3],[8,2],[8,1],[8,0],[7,0],[6,0]
+]; // 52 ta katak, soat strelkasi bo'yicha
+const START = [0, 13, 26, 39];
+const SAFE = new Set([0,8,13,21,26,34,39,47]);
+const HOME = [
+  [[7,1],[7,2],[7,3],[7,4],[7,5]],
+  [[1,7],[2,7],[3,7],[4,7],[5,7]],
+  [[7,13],[7,12],[7,11],[7,10],[7,9]],
+  [[13,7],[12,7],[11,7],[10,7],[9,7]]
+];
+const YARD = [
+  [[1.5,1.5],[1.5,3.5],[3.5,1.5],[3.5,3.5]],
+  [[1.5,10.5],[1.5,12.5],[3.5,10.5],[3.5,12.5]],
+  [[10.5,10.5],[10.5,12.5],[12.5,10.5],[12.5,12.5]],
+  [[10.5,1.5],[10.5,3.5],[12.5,1.5],[12.5,3.5]]
+];
+const FIN = [[-0.8,0],[0,-0.8],[0.8,0],[0,0.8]];
+const COLOR = ['#e53935','#43a047','#fdd835','#1e88e5'];
+const LIGHT = ['#ef9a9a','#a5d6a7','#fff59d','#90caf9'];
+const NAME=['Қызыл','Жасыл','Сары','Көк'];
+const FACES = ['⚀','⚁','⚂','⚃','⚄','⚅'];
+
+// ---------- Canvas ----------
+const cv = document.getElementById('board');
+const ctx = cv.getContext('2d');
+let S = 24;
+function resize() {
+  const size = Math.min(window.innerWidth - 20, 480, window.innerHeight - 230);
+  const px = Math.max(240, Math.floor(size / 15) * 15);
+  S = px / 15;
+  const dpr = window.devicePixelRatio || 1;
+  cv.style.width = px + 'px'; cv.style.height = px + 'px';
+  cv.width = px * dpr; cv.height = px * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  draw();
+}
+window.addEventListener('resize', resize);
+
+function cell(r, c, fill) {
+  ctx.fillStyle = fill; ctx.fillRect(c * S, r * S, S, S);
+  ctx.strokeStyle = '#9aa0a6'; ctx.lineWidth = 1; ctx.strokeRect(c * S, r * S, S, S);
+}
+
+function drawBoard() {
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, 15 * S, 15 * S);
+  const corners = [[0,0],[0,9],[9,9],[9,0]];
+  corners.forEach(([r, c], p) => {
+    ctx.fillStyle = COLOR[p]; ctx.fillRect(c * S, r * S, 6 * S, 6 * S);
+    ctx.fillStyle = '#fff';
+    ctx.fillRect((c + 1) * S, (r + 1) * S, 4 * S, 4 * S);
+  });
+  PATH.forEach(([r, c], i) => {
+    let f = '#fff';
+    START.forEach((s, p) => { if (s === i) f = COLOR[p]; });
+    cell(r, c, f);
+    if (SAFE.has(i) && !START.includes(i)) {
+      ctx.fillStyle = '#777'; ctx.font = (S * 0.7) + 'px sans-serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText('★', (c + 0.5) * S, (r + 0.55) * S);
+    }
+  });
+  HOME.forEach((h, p) => h.forEach(([r, c]) => cell(r, c, COLOR[p])));
+  const tri = (a, b, color) => {
+    ctx.fillStyle = color; ctx.beginPath();
+    ctx.moveTo(a[0] * S, a[1] * S); ctx.lineTo(b[0] * S, b[1] * S);
+    ctx.lineTo(7.5 * S, 7.5 * S); ctx.closePath(); ctx.fill();
+  };
+  tri([6,6],[6,9],COLOR[0]); tri([6,6],[9,6],COLOR[1]);
+  tri([9,6],[9,9],COLOR[2]); tri([6,9],[9,9],COLOR[3]);
+}
+
+
+const cv=document.getElementById('board'),ctx=cv.getContext('2d');let S=24;
+function resize(){const size=Math.min(innerWidth-16,480,innerHeight-250);const px=Math.max(240,Math.floor(size/15)*15);S=px/15;const r=devicePixelRatio||1;cv.style.width=cv.style.height=px+'px';cv.width=cv.height=px*r;ctx.setTransform(r,0,0,r,0,0);draw()}
+addEventListener('resize',resize);
+function cell(r,c,f){ctx.fillStyle=f;ctx.fillRect(c*S,r*S,S,S);ctx.strokeStyle='rgba(0,0,0,.18)';ctx.strokeRect(c*S,r*S,S,S)}
+function drawBoard(){ctx.fillStyle='#f8fafc';ctx.fillRect(0,0,15*S,15*S);
+[[0,0],[0,9],[9,9],[9,0]].forEach(([r,c],p)=>{const g=ctx.createLinearGradient(c*S,r*S,(c+6)*S,(r+6)*S);g.addColorStop(0,COLOR[p]);g.addColorStop(1,LIGHT[p]);ctx.fillStyle=g;ctx.fillRect(c*S,r*S,6*S,6*S);ctx.fillStyle='rgba(255,255,255,.92)';ctx.fillRect((c+1)*S,(r+1)*S,4*S,4*S);
+YARD[p].forEach(([y,x])=>{ctx.beginPath();ctx.arc((x+.5)*S,(y+.5)*S,S*.45,0,7);ctx.fillStyle=LIGHT[p];ctx.fill()})});
+PATH.forEach(([r,c],i)=>{let f='#fff';START.forEach((s,p)=>{if(s===i)f=COLOR[p]});cell(r,c,f);
+if(SAFE.has(i)&&!START.includes(i)){ctx.fillStyle='#f59e0b';ctx.font=S*.7+'px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText('★',(c+.5)*S,(r+.55)*S)}});
+HOME.forEach((h,p)=>h.forEach(([r,c])=>cell(r,c,COLOR[p])));
+const tri=(a,b,col)=>{ctx.fillStyle=col;ctx.beginPath();ctx.moveTo(a[0]*S,a[1]*S);ctx.lineTo(b[0]*S,b[1]*S);ctx.lineTo(7.5*S,7.5*S);ctx.fill()};
+tri([6,6],[6,9],COLOR[0]);tri([6,6],[9,6],COLOR[1]);tri([9,6],[9,9],COLOR[2]);tri([6,9],[9,9],COLOR[3])}
+let G=null,hit=[];const cur=()=>G.act[G.t],isH=()=>cur()===0;
+const absCell=(p,pos)=>(START[p]+pos)%52;
+function tokenXY(p,i){const pos=G.pos[p][i];if(pos===-1){const[r,c]=YARD[p][i];return[(c+.5)*S,(r+.5)*S]}
+if(pos<=50){const[r,c]=PATH[absCell(p,pos)];return[(c+.5)*S,(r+.5)*S]}
+if(pos<=55){const[r,c]=HOME[p][pos-51];return[(c+.5)*S,(r+.5)*S]}return[(7.5+FIN[p][0])*S,(7.5+FIN[p][1])*S]}
+function draw(){drawBoard();hit=[];if(!G)return;const gr={};
+G.act.forEach(p=>G.pos[p].forEach((pos,i)=>{const[x,y]=tokenXY(p,i);const k=Math.round(x)+','+Math.round(y);(gr[k]=gr[k]||[]).push({p,i,x,y})}));
+Object.values(gr).forEach(l=>{const n=l.length;l.forEach((t,k)=>{const x=t.x+(k-(n-1)/2)*S*.28,rad=S*(n>1?.3:.38);
+const can=G.phase==='pick'&&isH()&&t.p===0&&G.mov.includes(t.i);
+if(can){ctx.beginPath();ctx.arc(x,t.y,rad+4,0,7);ctx.fillStyle='rgba(251,191,36,.6)';ctx.fill()}
+const g=ctx.createRadialGradient(x-rad*.3,t.y-rad*.3,1,x,t.y,rad);g.addColorStop(0,'#fff');g.addColorStop(.35,COLOR[t.p]);g.addColorStop(1,'rgba(0,0,0,.6)');
+ctx.beginPath();ctx.arc(x,t.y,rad,0,7);ctx.fillStyle=g;ctx.fill();ctx.lineWidth=2;ctx.strokeStyle=can?'#fbbf24':'#fff';ctx.stroke();
+hit.push({p:t.p,i:t.i,x,y:t.y,r:Math.max(rad,S*.4)})})})}
+const status=t=>document.getElementById('status').textContent=t;
+const team=p=>MODE==='team'?p%2:p;
+function ui(){const b=document.getElementById('dice');b.disabled=!(isH()&&G.phase==='roll');
+document.getElementById('face').textContent=G.dice?FACES[G.dice-1]:'';
+status(G.phase==='pick'?'Тасты таңлаң 👆':isH()?'Сизиң нәўбетиңиз — '+NAME[0]:'Нәўбет: '+NAME[cur()]+' (бот)')}
+function movable(p,d){const r=[];G.pos[p].forEach((pos,i)=>{if(pos===-1){if(d===6)r.push(i)}else if(pos<56&&pos+d<=56)r.push(i)});return r}
+function roll(){if(!G||G.phase!=='roll')return;G.phase='anim';const d=1+Math.floor(Math.random()*6);G.dice=d;hap('medium');snd(300+d*60,.15);
+const p=cur();G.mov=movable(p,d);ui();
+if(!G.mov.length){status(NAME[p]+': жүриў жоқ');return setTimeout(next,900)}
+if(isH()){if(G.mov.length===1)return setTimeout(()=>move(G.mov[0]),450);G.phase='pick';ui();draw()}
+else setTimeout(()=>move(botPick(p,d)),750)}
+// ---- kúshli bot ----
+function danger(p,a){let n=0;G.act.forEach(o=>{if(team(o)===team(p))return;G.pos[o].forEach(op=>{if(op<0||op>50)return;const oa=absCell(o,op),gap=(a-oa+52)%52;if(gap>=1&&gap<=6)n++})});return n}
+function botPick(p,d){if(LV===1)return G.mov[Math.floor(Math.random()*G.mov.length)];
+let best=G.mov[0],bs=-1e9;G.mov.forEach(i=>{const pos=G.pos[p][i],np=pos===-1?0:pos+d;let s=(LV===3?0:Math.random()*3)+np/8;
+if(np===56)s+=100;if(pos===-1)s+=45;
+if(pos>=0&&pos<=50){const a=absCell(p,pos);if(!SAFE.has(a)&&danger(p,a))s+=22}
+if(np<=50){const a=absCell(p,np);
+if(SAFE.has(a))s+=18;else{G.act.forEach(o=>{if(team(o)!==team(p))G.pos[o].forEach(op=>{if(op>=0&&op<=50&&absCell(o,op)===a)s+=85+op})});
+if(LV===3)s-=danger(p,a)*16}}
+if(np>=51&&np<=55)s+=12;
+if(s>bs){bs=s;best=i}});return best}
+function move(i){const p=cur(),d=G.dice;G.phase='anim';G.mov=[];
+if(G.pos[p][i]===-1){G.pos[p][i]=0;draw();snd(500);return after(p,i)}
+let n=d;const tick=()=>{G.pos[p][i]++;draw();hap();snd(380,.05);if(--n>0)setTimeout(tick,140);else after(p,i)};tick()}
+function after(p,i){const pos=G.pos[p][i];let ex=G.dice===6;
+if(pos<=50){const a=absCell(p,pos);if(!SAFE.has(a))G.act.forEach(o=>{if(team(o)!==team(p))G.pos[o].forEach((op,j)=>{if(op>=0&&op<=50&&absCell(o,op)===a){G.pos[o][j]=-1;ex=true;hap('heavy');snd(150,.3)}})})}
+if(pos===56){ex=true;snd(880,.3)}
+draw();
+const mates=G.act.filter(o=>team(o)===team(p));
+if(mates.every(o=>G.pos[o].every(x=>x===56)))return over(p);
+if(!ex)G.t=(G.t+1)%G.act.length;G.phase='roll';G.dice=ex?G.dice:0;ui();if(!isH())setTimeout(roll,800)}
+function next(){G.t=(G.t+1)%G.act.length;G.phase='roll';G.dice=0;ui();if(!isH())setTimeout(roll,700)}
+// ---- oyin basqarıwı ----
+function start(n,m,lv){MODE=m;LV=lv||LV;
+G={act:m==='team'?[0,1,2,3]:n===2?[0,2]:[0,1,2,3],pos:[0,1,2,3].map(()=>[-1,-1,-1,-1]),t:0,dice:0,phase:'roll',mov:[]};
+document.getElementById('ov').classList.add('hid');
+document.getElementById('mode').textContent={solo:'Жеке',team:'Командалық',rand:'Кездейсоқ',tour:'Турнир'}[m];
+ui();draw();resize()}
+function over(p){G.phase='over';const win=team(p)===team(0);if(win){W++;snd(880,.5)}
+let t=win?'🏆 Сиз жеңдиңиз!':'😔 '+NAME[p]+' жеңди',extra='',btn='again()';
+if(MODE==='tour'){if(win){T.s++;if(T.s>=2){D+=T.prize;extra=`<div class="sub">🎁 Сыйлық: +${T.prize} 💎</div>`;T=null}else{t='✅ Финалға өттиңиз!';btn='tourRound()'}}else{t='❌ Турнирден шықтыңыз';T=null}}
+save();try{tg.HapticFeedback.notificationOccurred(win?'success':'error')}catch(e){}
+scr('end',`<h1>${t}</h1>${extra}<button class="btn" onclick="${btn}">${T?'Келеси раунд ▶':'Қайта ойнаў'}<span>↻</span></button><button class="btn alt" onclick="scr('menu')">Мәзир</button>`)}
+let last=[2,'solo'];const again=()=>start(last[0],last[1]);
+function tourRound(){last=[2,'tour'];start(2,'tour',3)}
+function tourStart(){if(D<1)return scr('shop');D-=1;save();T={s:0,prize:3};tourRound()}
+function lvBtns(){return`<div class="row">${['Жеңил','Орта','Қыйын'].map((x,i)=>`<button class="btn alt ${LV===i+1?'on':''}" onclick="LV=${i+1};scr('solo')">${x}</button>`).join('')}</div>`}
+function scr(n,html){const c=document.getElementById('card');document.getElementById('ov').classList.remove('hid');save();
+const B=(f,a,b,al)=>`<button class="btn ${al?'alt':''}" onclick="${f}"><span>${a}<br><small>${b}</small></span><span>▶</span></button>`;
+const back=`<button class="btn alt" onclick="scr('menu')">◀ Артқа</button>`;
+const P={
+menu:`<h1>🎲 LUDO ROYAL</h1><div class="sub">💎 ${D} · 🏆 ${W} жеңис</div>${B("scr('solo')",'🤖 Жеке ойнаў','Ботларға қарсы')}${B("scr('team')",'🤝 Командалық ойын','2 қарсы 2')}${B("rnd()",'🎯 Кездейсоқ','Тосыннан ойын')}${B("scr('tour')",'🏅 Турнир','Алмаз утып алың',1)}${B("scr('shop')",'💎 Дүкен','Алмаз сатып алыў',1)}${B("scr('help')",'📜 Қағыйдалар','',1)}`,
+solo:`<h1>Жеке ойнаў</h1><div class="sub">Қыйыншылық дәрежеси</div>${lvBtns()}${B("last=[2,'solo'];start(2,'solo')",'👤 1 қарсы 1','')}${B("last=[4,'solo'];start(4,'solo')",'👥 4 ойыншы','')}${back}`,
+team:`<h1>Командалық</h1><div class="sub">Қызыл+Сары қарсы Жасыл+Көк</div>${lvBtns()}${B("last=[4,'team'];start(4,'team')",'Баслаў','')}${back}`,
+tour:`<h1>🏅 Турнир</h1><div class="sub">Кириў: 1 💎 · Сыйлық: 3 💎<br>Ярым финал + финал (Қыйын бот)</div>${B('tourStart()','Қатнасыў','1 💎 төленеди')}<div class="sub">Топта өз турниры: ботта /tournament</div>${back}`,
+shop:`<h1>💎 Дүкен</h1><div class="sub">13 ⭐ Telegram Stars = 1 💎</div>${[1,5,10].map(k=>B(`buy(${k})`,k+' 💎',k*13+' ⭐')).join('')}<div class="sub">Достыңызға берил: топта жуўап жазып <b>give 1</b></div>${back}`,
+help:`<h1>Қағыйдалар</h1><div class="sub" style="text-align:left">• 6 түссе тас шығады<br>• Қарсыластың тасын урсаңыз — қосымша жүрис<br>• ★ — қәўипсиз катак<br>• Командада тәрепдеслер бир-бирин урмайды</div>${back}`,
+end:html};c.innerHTML=P[n]}
+function rnd(){const n=[2,4][Math.floor(Math.random()*2)],m=['solo','team'][Math.floor(Math.random()*2)];LV=1+Math.floor(Math.random()*3);last=[m==='team'?4:n,m];start(last[0],m)}
+function buy(k){if(tg)tg.openTelegramLink('https://t.me/'+BOT+'?start=buy'+k);else alert('Telegram ішинде ашың')}
+cv.addEventListener('pointerdown',e=>{if(!G||G.phase!=='pick'||!isH())return;const b=cv.getBoundingClientRect(),x=e.clientX-b.left,y=e.clientY-b.top;
+const t=hit.find(h=>h.p===0&&G.mov.includes(h.i)&&Math.hypot(h.x-x,h.y-y)<=h.r);if(t)move(t.i)});
+resize();scr('menu');
+</script></body></html>
